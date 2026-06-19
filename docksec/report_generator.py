@@ -55,8 +55,10 @@ class ReportGenerator:
             os.makedirs(self.results_dir, exist_ok=True)
         except Exception as e:
             logger.error(f"Failed to create results directory {self.results_dir}: {e}")
-            
-        logger.info(f"ReportGenerator initialized. Reports will be saved to: {self.results_dir}")
+
+        logger.info(
+            f"ReportGenerator initialized. Reports will be saved to: {self.results_dir}"
+        )
 
     def set_analysis_score(self, score: float) -> None:
         """
@@ -95,6 +97,7 @@ class ReportGenerator:
         logger.info(f"Generating JSON report: {output_file}")
 
         json_results = results.get("json_data", [])
+        coverage = self._build_scanner_coverage(json_results)
         report_data = {
             "scan_info": {
                 "image": self.image_name,
@@ -104,11 +107,13 @@ class ReportGenerator:
                 ),
                 "analysis_score": self.analysis_score,
                 "scan_mode": results.get("scan_mode", "full"),
+                "scanners_used": coverage["scanners_used"],
             },
             "vulnerabilities": json_results,
             "severity_counts": self._count_by_severity(json_results),
+            "scanner_coverage": coverage,
         }
-        
+
         # Add AI findings if available
         if "ai_findings" in results:
             report_data["ai_analysis"] = results["ai_findings"]
@@ -158,6 +163,7 @@ class ReportGenerator:
                 "Status": "Status",
                 "Target": "Target",
                 "PrimaryURL": "URL",
+                "sources": "Sources",
             }
 
             with open(output_file, "w", newline="") as csvfile:
@@ -167,7 +173,13 @@ class ReportGenerator:
                 writer.writeheader()
 
                 for vuln in vulnerabilities:
-                    row = {header_mapping[k]: vuln.get(k, "") for k in header_mapping}
+                    row = {}
+                    for internal_key, csv_header in header_mapping.items():
+                        value = vuln.get(internal_key, "")
+                        # Serialize list fields (e.g. sources) to comma-separated string
+                        if isinstance(value, list):
+                            value = ",".join(str(x) for x in value)
+                        row[csv_header] = value
                     writer.writerow(row)
 
             logger.info(
@@ -196,6 +208,7 @@ class ReportGenerator:
 
         try:
             from fpdf.enums import XPos, YPos
+
             # Create custom PDF class with text wrapping
             class PDF(FPDF):
                 def __init__(self):
@@ -244,50 +257,78 @@ class ReportGenerator:
             if "ai_findings" in results:
                 ai_findings = results["ai_findings"]
                 pdf.add_section_header("AI Dockerfile Analysis")
-                
+
                 # Vulnerabilities
                 if ai_findings.get("vulnerabilities"):
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Vulnerabilities:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "Vulnerabilities:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for i, vuln in enumerate(ai_findings["vulnerabilities"], 1):
-                        pdf.multi_cell(0, 5, f"{i}. {vuln}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"{i}. {vuln}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
                     pdf.ln(2)
-                
+
                 # Best Practices
                 if ai_findings.get("best_practices"):
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Best Practices:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "Best Practices:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for i, practice in enumerate(ai_findings["best_practices"], 1):
-                        pdf.multi_cell(0, 5, f"{i}. {practice}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0,
+                            5,
+                            f"{i}. {practice}",
+                            new_x=XPos.LMARGIN,
+                            new_y=YPos.NEXT,
+                        )
                     pdf.ln(2)
-                
+
                 # Security Risks
                 if ai_findings.get("security_risks"):
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Security Risks:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "Security Risks:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for i, risk in enumerate(ai_findings["security_risks"], 1):
-                        pdf.multi_cell(0, 5, f"{i}. {risk}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"{i}. {risk}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
                     pdf.ln(2)
-                
+
                 # Exposed Credentials
                 if ai_findings.get("exposed_credentials"):
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Exposed Credentials:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0,
+                        7,
+                        "Exposed Credentials:",
+                        new_x=XPos.LMARGIN,
+                        new_y=YPos.NEXT,
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for i, cred in enumerate(ai_findings["exposed_credentials"], 1):
-                        pdf.multi_cell(0, 5, f"{i}. {cred}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"{i}. {cred}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
                     pdf.ln(2)
-                
+
                 # Remediation Steps
                 if ai_findings.get("remediation"):
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Remediation Steps:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "Remediation Steps:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for i, step in enumerate(ai_findings["remediation"], 1):
-                        pdf.multi_cell(0, 5, f"{i}. {step}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"{i}. {step}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
                     pdf.ln(5)
 
             # Image Information (if available)
@@ -303,7 +344,9 @@ class ReportGenerator:
                     pdf.multi_cell_with_title("Created:", image_info["created"][:19])
 
                 if image_info.get("architecture"):
-                    pdf.multi_cell_with_title("Architecture:", image_info["architecture"])
+                    pdf.multi_cell_with_title(
+                        "Architecture:", image_info["architecture"]
+                    )
 
                 if image_info.get("os"):
                     pdf.multi_cell_with_title("OS:", image_info["os"])
@@ -333,26 +376,38 @@ class ReportGenerator:
                 if high_count > 0:
                     pdf.ln(3)
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "High-Risk Issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "High-Risk Issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for issue in config_analysis["high_risk"]:
-                        pdf.multi_cell(0, 5, f"• {issue}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"• {issue}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
 
                 if medium_count > 0:
                     pdf.ln(3)
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Medium-Risk Issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "Medium-Risk Issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for issue in config_analysis["medium_risk"]:
-                        pdf.multi_cell(0, 5, f"• {issue}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"• {issue}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
 
                 if low_count > 0:
                     pdf.ln(3)
                     pdf.set_font("helvetica", "B", 10)
-                    pdf.cell(0, 7, "Low-Risk Issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0, 7, "Low-Risk Issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                    )
                     pdf.set_font("helvetica", "", 9)
                     for issue in config_analysis["low_risk"]:
-                        pdf.multi_cell(0, 5, f"• {issue}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                        pdf.multi_cell(
+                            0, 5, f"• {issue}", new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                        )
 
                 pdf.ln(5)
 
@@ -362,10 +417,22 @@ class ReportGenerator:
 
                 if results["dockerfile_scan"]["success"]:
                     pdf.set_font("helvetica", "", 10)
-                    pdf.cell(0, 7, "No Dockerfile linting issues found.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0,
+                        7,
+                        "No Dockerfile linting issues found.",
+                        new_x=XPos.LMARGIN,
+                        new_y=YPos.NEXT,
+                    )
                 else:
                     pdf.set_font("helvetica", "", 10)
-                    pdf.cell(0, 7, "Dockerfile linting issues:", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0,
+                        7,
+                        "Dockerfile linting issues:",
+                        new_x=XPos.LMARGIN,
+                        new_y=YPos.NEXT,
+                    )
                     pdf.ln(2)
                     pdf.set_font("courier", "", 8)
 
@@ -373,7 +440,9 @@ class ReportGenerator:
                         for line in results["dockerfile_scan"]["output"].split("\n")[
                             :20
                         ]:
-                            pdf.multi_cell(0, 5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                            pdf.multi_cell(
+                                0, 5, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                            )
 
                 pdf.ln(5)
 
@@ -383,15 +452,33 @@ class ReportGenerator:
 
             if not vulnerabilities:
                 pdf.set_font("helvetica", "", 10)
-                pdf.cell(0, 7, "No vulnerabilities found.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                pdf.cell(
+                    0,
+                    7,
+                    "No vulnerabilities found.",
+                    new_x=XPos.LMARGIN,
+                    new_y=YPos.NEXT,
+                )
             else:
                 severity_counts = self._count_by_severity(vulnerabilities)
 
                 pdf.set_font("helvetica", "", 10)
-                pdf.cell(0, 7, f"Total vulnerabilities: {len(vulnerabilities)}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                pdf.cell(
+                    0,
+                    7,
+                    f"Total vulnerabilities: {len(vulnerabilities)}",
+                    new_x=XPos.LMARGIN,
+                    new_y=YPos.NEXT,
+                )
 
                 for severity, count in severity_counts.items():
-                    pdf.cell(0, 7, f"{severity}: {count}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                    pdf.cell(
+                        0,
+                        7,
+                        f"{severity}: {count}",
+                        new_x=XPos.LMARGIN,
+                        new_y=YPos.NEXT,
+                    )
 
                 pdf.ln(5)
 
@@ -513,7 +600,9 @@ class ReportGenerator:
         }
 
         # Security Score Section
-        template_vars["SECURITY_SCORE_SECTION"] = f"""
+        template_vars[
+            "SECURITY_SCORE_SECTION"
+        ] = f"""
         <div class="section">
             <h2>Security Score</h2>
             <div class="score-container">
@@ -532,7 +621,9 @@ class ReportGenerator:
                 else "N/A"
             )
 
-            template_vars["IMAGE_INFO_SECTION"] = f"""
+            template_vars[
+                "IMAGE_INFO_SECTION"
+            ] = f"""
             <div class="section">
                 <h2>Image Information</h2>
                 <div class="info-grid">
@@ -561,9 +652,7 @@ class ReportGenerator:
         # Configuration Analysis Section
         if "config_analysis" in results:
             config_analysis = results["config_analysis"]
-            config_html = (
-                '<div class="section"><h2>Configuration Analysis</h2><div class="config-issues">'
-            )
+            config_html = '<div class="section"><h2>Configuration Analysis</h2><div class="config-issues">'
 
             # High risk issues
             if config_analysis.get("high_risk"):
@@ -605,7 +694,9 @@ class ReportGenerator:
                         "<p><em>Output truncated for display...</em></p>"
                     )
 
-            template_vars["DOCKERFILE_SECTION"] = f"""
+            template_vars[
+                "DOCKERFILE_SECTION"
+            ] = f"""
             <div class="section">
                 <h2>Dockerfile Scan Results</h2>
                 {dockerfile_content}
@@ -619,6 +710,7 @@ class ReportGenerator:
             template_vars["VULNERABILITY_SUMMARY"] = (
                 '<div class="no-issues">No vulnerabilities found</div>'
             )
+            template_vars["SCANNER_COVERAGE_SECTION"] = ""
             template_vars["DETAILED_VULNERABILITIES_SECTION"] = ""
         else:
             severity_counts = self._count_by_severity(vulnerabilities)
@@ -647,7 +739,12 @@ class ReportGenerator:
 
             template_vars["VULNERABILITY_SUMMARY"] = severity_html
 
-            # Detailed vulnerabilities table
+            # Scanner Coverage Section
+            template_vars["SCANNER_COVERAGE_SECTION"] = (
+                self._build_scanner_coverage_html(vulnerabilities)
+            )
+
+            # Detailed vulnerabilities table — includes Scanner column
             table_html = """
             <div class="section">
                 <h2>Detailed Vulnerabilities</h2>
@@ -661,6 +758,7 @@ class ReportGenerator:
                             <th>Title</th>
                             <th>CVSS</th>
                             <th>Status</th>
+                            <th>Scanner</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -687,6 +785,8 @@ class ReportGenerator:
                         else str(cvss_score)
                     )
 
+                scanner_badge = self._get_scanner_badge_html(vuln)
+
                 table_html += f"""
                         <tr>
                             <td><strong>{self._escape_html(vuln.get('VulnerabilityID', 'N/A'))}</strong></td>
@@ -696,6 +796,7 @@ class ReportGenerator:
                             <td>{self._escape_html((vuln.get('Title', '')[:80] + '...') if len(vuln.get('Title', '')) > 80 else vuln.get('Title', 'N/A'))}</td>
                             <td>{cvss_score}</td>
                             <td><span class="status-badge {status_class}">{status}</span></td>
+                            <td>{scanner_badge}</td>
                         </tr>
                 """
 
@@ -730,6 +831,138 @@ class ReportGenerator:
         if not text:
             return ""
         return html.escape(str(text), quote=True)
+
+    def _build_scanner_coverage(self, vulnerabilities: List[Dict]) -> Dict:
+        """
+        Compute scanner coverage statistics from the vulnerability list.
+
+        Args:
+            vulnerabilities: Normalized vulnerability dicts (may contain a ``sources`` field)
+
+        Returns:
+            Dictionary with keys: total, trivy_only, grype_only, confirmed_by_both, scanners_used
+        """
+        trivy_only = 0
+        grype_only = 0
+        both = 0
+        scanners_seen: set = set()
+
+        for v in vulnerabilities:
+            sources = v.get("sources")
+            if not sources:
+                # No source tag → assumed to be from Trivy (backward compat)
+                trivy_only += 1
+                scanners_seen.add("trivy")
+                continue
+
+            if isinstance(sources, str):
+                sources = [s.strip().lower() for s in sources.split(",")]
+            else:
+                sources = [s.lower() for s in sources]
+
+            sources_set = set(sources)
+            scanners_seen.update(sources_set)
+
+            has_trivy = "trivy" in sources_set
+            has_grype = "grype" in sources_set
+
+            if has_trivy and has_grype:
+                both += 1
+            elif has_grype:
+                grype_only += 1
+            else:
+                trivy_only += 1
+
+        return {
+            "total": len(vulnerabilities),
+            "trivy_only": trivy_only,
+            "grype_only": grype_only,
+            "confirmed_by_both": both,
+            "scanners_used": (
+                sorted(list(scanners_seen)) if scanners_seen else ["trivy"]
+            ),
+        }
+
+    def _build_scanner_coverage_html(self, vulnerabilities: List[Dict]) -> str:
+        """
+        Build the HTML Scanner Coverage section for the report.
+
+        Args:
+            vulnerabilities: Normalized vulnerability dicts
+
+        Returns:
+            HTML string for the scanner coverage section, or empty string if no vulns
+        """
+        coverage = self._build_scanner_coverage(vulnerabilities)
+        scanners_display = " + ".join(s.capitalize() for s in coverage["scanners_used"])
+
+        if not vulnerabilities:
+            return ""
+
+        # Only show detailed grid when more than one scanner was used
+        multi_scanner = len(coverage["scanners_used"]) > 1
+
+        grid_html = ""
+        if multi_scanner:
+            grid_html = f"""
+            <div class="coverage-grid">
+                <div class="coverage-item coverage-total">
+                    <div class="coverage-count">{coverage["total"]}</div>
+                    <div class="coverage-label">Total CVEs</div>
+                </div>
+                <div class="coverage-item coverage-trivy">
+                    <div class="coverage-count">{coverage["trivy_only"]}</div>
+                    <div class="coverage-label">Trivy Only</div>
+                </div>
+                <div class="coverage-item coverage-grype">
+                    <div class="coverage-count">{coverage["grype_only"]}</div>
+                    <div class="coverage-label">Grype Only</div>
+                </div>
+                <div class="coverage-item coverage-both">
+                    <div class="coverage-count">{coverage["confirmed_by_both"]}</div>
+                    <div class="coverage-label">Confirmed by Both</div>
+                </div>
+            </div>
+            """
+
+        return f"""
+        <div class="section" style="border-left-color: #9b59b6;">
+            <h2>Scanner Coverage</h2>
+            <p class="scanners-used-row">
+                Scanners used: <strong>{self._escape_html(scanners_display)}</strong>
+            </p>
+            {grid_html}
+        </div>
+        """
+
+    def _get_scanner_badge_html(self, vuln: Dict) -> str:
+        """
+        Return an HTML scanner badge for a single vulnerability row.
+
+        Args:
+            vuln: Vulnerability dict (may contain a ``sources`` field)
+
+        Returns:
+            HTML span string for the scanner badge
+        """
+        sources = vuln.get("sources")
+        if not sources:
+            return '<span class="scanner-badge scanner-trivy">Trivy</span>'
+
+        if isinstance(sources, str):
+            sources = [s.strip().lower() for s in sources.split(",")]
+        else:
+            sources = [s.lower() for s in sources]
+
+        sources_set = set(sources)
+        has_trivy = "trivy" in sources_set
+        has_grype = "grype" in sources_set
+
+        if has_trivy and has_grype:
+            return '<span class="scanner-badge scanner-both">Both</span>'
+        if has_grype:
+            return '<span class="scanner-badge scanner-grype">Grype</span>'
+        return '<span class="scanner-badge scanner-trivy">Trivy</span>'
 
     def _count_by_severity(self, vulnerabilities: List[Dict]) -> Dict[str, int]:
         """
